@@ -1,6 +1,24 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Lock, Save, RotateCcw, Download, Plus, Trash2, Upload } from 'lucide-react';
+import {
+  X,
+  Lock,
+  Save,
+  RotateCcw,
+  Download,
+  Plus,
+  Trash2,
+  Upload,
+  Cloud,
+  CloudOff,
+  Loader2,
+} from 'lucide-react';
+import { isSupabaseConfigured, uploadPhotoToSupabase } from '../utils/supabaseClient';
+import {
+  countLocalDataImages,
+  migrateLocalPhotosToCloud,
+} from '../utils/contentStore';
+import { resolveMemoryImage } from '../utils/assetResolver';
 
 const fieldStyle = {
   width: '100%',
@@ -27,6 +45,7 @@ export default function AdminEditor({
   content,
   onSaveContent,
   onResetContent,
+  onApplyMigratedContent,
 }) {
   const [unlocked, setUnlocked] = useState(false);
   const [passInput, setPassInput] = useState('');
@@ -34,6 +53,19 @@ export default function AdminEditor({
   const [tab, setTab] = useState('profile');
   const [draft, setDraft] = useState(() => structuredClone(content));
   const [savedMsg, setSavedMsg] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [uploadingKey, setUploadingKey] = useState('');
+  const [uploadError, setUploadError] = useState('');
+  const [migrating, setMigrating] = useState(false);
+  const [migrateStatus, setMigrateStatus] = useState('');
+
+  const cloudReady = isSupabaseConfigured();
+  const localPhotoCount = countLocalDataImages(draft);
+
+  const showTempMsg = (msg) => {
+    setSavedMsg(msg);
+    window.setTimeout(() => setSavedMsg(''), 3500);
+  };
 
   const handleUnlock = (e) => {
     e.preventDefault();
@@ -42,15 +74,28 @@ export default function AdminEditor({
       setDraft(structuredClone(content));
       setUnlocked(true);
       setPassError('');
+      setUploadError('');
     } else {
       setPassError('Incorrect passcode.');
     }
   };
 
-  const handleSave = () => {
-    onSaveContent(draft);
-    setSavedMsg('Saved locally in this browser!');
-    window.setTimeout(() => setSavedMsg(''), 2500);
+  const handleSave = async () => {
+    setSaving(true);
+    setUploadError('');
+    try {
+      const result = await onSaveContent(draft);
+      if (result?.error) {
+        setUploadError(result.error);
+        showTempMsg('Saved locally (cloud sync failed).');
+      } else if (result?.cloudSynced) {
+        showTempMsg('Saved & synced to all devices ❤️');
+      } else {
+        showTempMsg('Saved locally in this browser.');
+      }
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleExport = () => {
@@ -63,13 +108,61 @@ export default function AdminEditor({
     URL.revokeObjectURL(url);
   };
 
-  const handleImageFile = (file, onLoaded) => {
+  const handleImageFile = async (file, uploadKey, folder, applyUrl) => {
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') onLoaded(reader.result);
-    };
-    reader.readAsDataURL(file);
+    setUploadError('');
+    setUploadingKey(uploadKey);
+
+    try {
+      if (cloudReady) {
+        const publicUrl = await uploadPhotoToSupabase(file, folder);
+        const updatedDraft = applyUrl(publicUrl);
+        setDraft(updatedDraft);
+        const result = await onSaveContent(updatedDraft);
+        if (result?.cloudSynced) {
+          showTempMsg('Photo uploaded to Supabase & synced ❤️');
+        } else if (result?.error) {
+          setUploadError(result.error);
+        }
+      } else {
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => reject(new Error('Could not read selected image file.'));
+          reader.readAsDataURL(file);
+        });
+        if (dataUrl) {
+          const updatedDraft = applyUrl(dataUrl);
+          setDraft(updatedDraft);
+          showTempMsg('Saved locally (configure Supabase for all devices).');
+        }
+      }
+    } catch (err) {
+      setUploadError(err?.message || 'Photo upload failed.');
+    } finally {
+      setUploadingKey('');
+    }
+  };
+
+  const handleMigrateLocalPhotos = async () => {
+    if (!cloudReady || migrating) return;
+    setMigrating(true);
+    setUploadError('');
+    setMigrateStatus('Starting cloud migration...');
+    try {
+      const migrated = await migrateLocalPhotosToCloud(draft, (done, total) => {
+        setMigrateStatus(`Uploading local photo ${done} of ${total}...`);
+      });
+      setDraft(migrated);
+      onApplyMigratedContent?.(migrated);
+      setMigrateStatus('');
+      showTempMsg('All local photos migrated to cloud ❤️');
+    } catch (err) {
+      setUploadError(err?.message || 'Failed to migrate local photos.');
+      setMigrateStatus('');
+    } finally {
+      setMigrating(false);
+    }
   };
 
   return (
@@ -128,8 +221,18 @@ export default function AdminEditor({
                   <h2 className="font-display" style={{ fontSize: '1.45rem' }}>
                     Private Content Editor
                   </h2>
-                  <p style={{ fontSize: '0.72rem', color: 'var(--subtle-rose)' }}>
-                    Local convenience lock only — edits save to your browser LocalStorage.
+                  <p style={{ fontSize: '0.72rem', color: 'var(--subtle-rose)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                    {cloudReady ? (
+                      <>
+                        <Cloud size={12} color="#FF7EB6" />
+                        <span>Supabase Cloud connected — uploads sync across all devices.</span>
+                      </>
+                    ) : (
+                      <>
+                        <CloudOff size={12} color="#D9A5A5" />
+                        <span>Local mode — add Supabase env vars to sync photos across devices.</span>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -231,6 +334,55 @@ export default function AdminEditor({
                     gap: '1rem',
                   }}
                 >
+                  {/* Cloud status / migration banner */}
+                  {uploadError && (
+                    <div
+                      style={{
+                        padding: '0.7rem 0.9rem',
+                        borderRadius: 12,
+                        background: 'rgba(255, 92, 141, 0.16)',
+                        border: '1px solid rgba(255, 126, 182, 0.45)',
+                        color: '#FFD4E6',
+                        fontSize: '0.82rem',
+                      }}
+                    >
+                      {uploadError}
+                    </div>
+                  )}
+
+                  {localPhotoCount > 0 && cloudReady && (
+                    <div
+                      style={{
+                        padding: '0.8rem 1rem',
+                        borderRadius: 12,
+                        background: 'rgba(188, 167, 255, 0.14)',
+                        border: '1px solid rgba(188, 167, 255, 0.35)',
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.7rem',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.82rem', color: 'var(--soft-white)' }}>
+                        <strong>{localPhotoCount}</strong> local-only photo
+                        {localPhotoCount > 1 ? 's' : ''} found on this device.{' '}
+                        <span style={{ color: 'var(--muted-rose)' }}>
+                          {migrateStatus || 'Migrate to Supabase Cloud so every device can see them.'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-luxury"
+                        onClick={handleMigrateLocalPhotos}
+                        disabled={migrating}
+                        style={{ padding: '0.45rem 0.95rem', fontSize: '0.78rem' }}
+                      >
+                        {migrating ? <Loader2 size={14} className="spin" /> : <Cloud size={14} />}
+                        <span>{migrating ? 'Migrating...' : 'Migrate to Cloud'}</span>
+                      </button>
+                    </div>
+                  )}
                   {tab === 'profile' && (
                     <>
                       <div
@@ -417,10 +569,23 @@ export default function AdminEditor({
                             })
                           }
                         />
-                        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                        <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
+                          <img
+                            src={resolveMemoryImage(item.image)}
+                            alt={item.title}
+                            style={{
+                              width: 44,
+                              height: 44,
+                              objectFit: 'cover',
+                              borderRadius: 8,
+                              border: '1px solid rgba(255,126,182,0.3)',
+                              flexShrink: 0,
+                              background: '#080611',
+                            }}
+                          />
                           <input
                             style={fieldStyle}
-                            value={item.image.startsWith('data:') ? '[Uploaded image]' : item.image}
+                            value={item.image.startsWith('data:') ? '[Local device image — migrate or re-upload]' : item.image}
                             onChange={(e) =>
                               setDraft((d) => {
                                 const next = [...d.timeline];
@@ -429,22 +594,34 @@ export default function AdminEditor({
                               })
                             }
                           />
-                          <label className="btn-ghost" style={{ cursor: 'pointer', flexShrink: 0 }}>
-                            <Upload size={14} />
-                            <span>Photo</span>
+                          <label
+                            className="btn-ghost"
+                            style={{
+                              cursor: uploadingKey ? 'wait' : 'pointer',
+                              flexShrink: 0,
+                              opacity: uploadingKey === `timeline-${idx}` ? 0.7 : 1,
+                            }}
+                          >
+                            {uploadingKey === `timeline-${idx}` ? (
+                              <Loader2 size={14} className="spin" />
+                            ) : (
+                              <Upload size={14} />
+                            )}
+                            <span>{uploadingKey === `timeline-${idx}` ? 'Uploading...' : 'Photo'}</span>
                             <input
                               type="file"
-                              accept="image/*"
+                              accept="image/jpeg,image/png,image/webp,image/*"
                               hidden
-                              onChange={(e) =>
-                                handleImageFile(e.target.files?.[0], (dataUrl) => {
-                                  setDraft((d) => {
-                                    const next = [...d.timeline];
-                                    next[idx] = { ...next[idx], image: dataUrl };
-                                    return { ...d, timeline: next };
-                                  });
-                                })
-                              }
+                              disabled={Boolean(uploadingKey)}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = '';
+                                handleImageFile(file, `timeline-${idx}`, 'timeline', (url) => {
+                                  const next = [...draft.timeline];
+                                  next[idx] = { ...next[idx], image: url };
+                                  return { ...draft, timeline: next };
+                                });
+                              }}
                             />
                           </label>
                         </div>
@@ -485,21 +662,49 @@ export default function AdminEditor({
                               <Trash2 size={14} />
                             </button>
                           </div>
-                          <input
-                            style={fieldStyle}
-                            value={mem.caption}
-                            onChange={(e) =>
-                              setDraft((d) => {
-                                const next = [...d.memories];
-                                next[idx] = { ...next[idx], caption: e.target.value };
-                                return { ...d, memories: next };
-                              })
-                            }
-                          />
-                          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: '0.5rem' }}>
                             <input
                               style={fieldStyle}
-                              value={mem.image.startsWith('data:') ? '[Uploaded image]' : mem.image}
+                              placeholder="Caption"
+                              value={mem.caption}
+                              onChange={(e) =>
+                                setDraft((d) => {
+                                  const next = [...d.memories];
+                                  next[idx] = { ...next[idx], caption: e.target.value };
+                                  return { ...d, memories: next };
+                                })
+                              }
+                            />
+                            <input
+                              style={fieldStyle}
+                              placeholder="Date label"
+                              value={mem.dateLabel || ''}
+                              onChange={(e) =>
+                                setDraft((d) => {
+                                  const next = [...d.memories];
+                                  next[idx] = { ...next[idx], dateLabel: e.target.value };
+                                  return { ...d, memories: next };
+                                })
+                              }
+                            />
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
+                            <img
+                              src={resolveMemoryImage(mem.image)}
+                              alt={mem.title}
+                              style={{
+                                width: 44,
+                                height: 44,
+                                objectFit: 'cover',
+                                borderRadius: 8,
+                                border: '1px solid rgba(255,126,182,0.3)',
+                                flexShrink: 0,
+                                background: '#080611',
+                              }}
+                            />
+                            <input
+                              style={fieldStyle}
+                              value={mem.image.startsWith('data:') ? '[Local device image — migrate or re-upload]' : mem.image}
                               onChange={(e) =>
                                 setDraft((d) => {
                                   const next = [...d.memories];
@@ -508,22 +713,34 @@ export default function AdminEditor({
                                 })
                               }
                             />
-                            <label className="btn-ghost" style={{ cursor: 'pointer', flexShrink: 0 }}>
-                              <Upload size={14} />
-                              <span>Upload</span>
+                            <label
+                              className="btn-ghost"
+                              style={{
+                                cursor: uploadingKey ? 'wait' : 'pointer',
+                                flexShrink: 0,
+                                opacity: uploadingKey === `memory-${idx}` ? 0.7 : 1,
+                              }}
+                            >
+                              {uploadingKey === `memory-${idx}` ? (
+                                <Loader2 size={14} className="spin" />
+                              ) : (
+                                <Upload size={14} />
+                              )}
+                              <span>{uploadingKey === `memory-${idx}` ? 'Uploading...' : 'Upload'}</span>
                               <input
                                 type="file"
-                                accept="image/*"
+                                accept="image/jpeg,image/png,image/webp,image/*"
                                 hidden
-                                onChange={(e) =>
-                                  handleImageFile(e.target.files?.[0], (dataUrl) => {
-                                    setDraft((d) => {
-                                      const next = [...d.memories];
-                                      next[idx] = { ...next[idx], image: dataUrl };
-                                      return { ...d, memories: next };
-                                    });
-                                  })
-                                }
+                                disabled={Boolean(uploadingKey)}
+                                onChange={(e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = '';
+                                  handleImageFile(file, `memory-${idx}`, 'gallery', (url) => {
+                                    const next = [...draft.memories];
+                                    next[idx] = { ...next[idx], image: url };
+                                    return { ...draft, memories: next };
+                                  });
+                                }}
                               />
                             </label>
                           </div>
@@ -725,10 +942,10 @@ export default function AdminEditor({
                     <button
                       type="button"
                       className="btn-ghost"
-                      onClick={() => {
-                        const fresh = onResetContent();
+                      onClick={async () => {
+                        const fresh = await onResetContent();
                         setDraft(structuredClone(fresh));
-                        setSavedMsg('Reset to defaults.');
+                        showTempMsg('Reset to defaults.');
                       }}
                     >
                       <RotateCcw size={14} />
@@ -744,9 +961,14 @@ export default function AdminEditor({
                     {savedMsg && (
                       <span style={{ fontSize: '0.78rem', color: '#FF7EB6' }}>{savedMsg}</span>
                     )}
-                    <button type="button" className="btn-luxury" onClick={handleSave}>
-                      <Save size={15} />
-                      Save Changes
+                    <button
+                      type="button"
+                      className="btn-luxury"
+                      onClick={handleSave}
+                      disabled={saving || Boolean(uploadingKey)}
+                    >
+                      {saving ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
+                      <span>{saving ? 'Syncing...' : 'Save Changes'}</span>
                     </button>
                   </div>
                 </div>

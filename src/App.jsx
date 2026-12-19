@@ -5,7 +5,12 @@ import './styles/tokens.css';
 import './styles/global.css';
 import './styles/animations.css';
 
-import { loadContent, saveContent, resetContent } from './utils/contentStore';
+import {
+  loadContent,
+  loadCloudSyncedContent,
+  saveContentAndSync,
+  resetContent,
+} from './utils/contentStore';
 import { useLocalStorage } from './hooks/useLocalStorage';
 import { useReducedMotionPref } from './hooks/useReducedMotionPref';
 import { useSoundEffects } from './hooks/useSoundEffects';
@@ -67,6 +72,19 @@ export default function App() {
     const timer = window.setTimeout(() => setLoading(false), reducedMotion ? 220 : 950);
     return () => window.clearTimeout(timer);
   }, [reducedMotion]);
+
+  // Automatically fetch cloud-synced photos & content on every device
+  useEffect(() => {
+    let active = true;
+    loadCloudSyncedContent(loadContent()).then((synced) => {
+      if (active && synced) {
+        setContent(synced);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     setSavedChapter(currentIndex);
@@ -144,14 +162,15 @@ export default function App() {
     onPrev: handlePrev,
   });
 
-  const handleSaveContent = (updated) => {
+  const handleSaveContent = async (updated) => {
     setContent(updated);
-    saveContent(updated);
+    return saveContentAndSync(updated);
   };
 
-  const handleResetContent = () => {
+  const handleResetContent = async () => {
     const defaults = resetContent();
     setContent(defaults);
+    await saveContentAndSync(defaults);
     return defaults;
   };
 
@@ -340,6 +359,7 @@ export default function App() {
         content={content}
         onSaveContent={handleSaveContent}
         onResetContent={handleResetContent}
+        onApplyMigratedContent={(migrated) => setContent(migrated)}
       />
     </div>
   );

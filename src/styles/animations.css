@@ -149,3 +149,13 @@ html {
     scroll-behavior: auto !important;
   }
 }
+
+@keyframes spinRotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: spinRotate 0.9s linear infinite;
+}
