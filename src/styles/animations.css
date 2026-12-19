@@ -1,0 +1,151 @@
+/* ============================================================
+   FOREVER US — Premium Romantic Design System
+   Elegant • Minimal • Cinematic
+   ============================================================ */
+
+:root {
+  --primary: #b76e79;
+  --secondary: #d9a5a5;
+  --accent: #e8c4bd;
+  --background: #fffaf7;
+  --text: #49383a;
+  --muted: #927d7e;
+}
+
+/* Gentle floating animation */
+@keyframes floatSlow {
+
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+/* Soft romantic glow */
+@keyframes pulseGlow {
+
+  0%,
+  100% {
+    filter: drop-shadow(0 0 5px rgba(183, 110, 121, 0.15));
+    transform: scale(1);
+  }
+
+  50% {
+    filter: drop-shadow(0 0 12px rgba(183, 110, 121, 0.3));
+    transform: scale(1.025);
+  }
+}
+
+/* Music equalizer */
+@keyframes eqBar {
+
+  0%,
+  100% {
+    transform: scaleY(0.3);
+  }
+
+  50% {
+    transform: scaleY(0.9);
+  }
+}
+
+/* Elegant text reveal */
+@keyframes shimmerSweep {
+  0% {
+    background-position: 100% center;
+  }
+
+  100% {
+    background-position: -100% center;
+  }
+}
+
+/* Natural falling petals */
+@keyframes petalFall {
+  0% {
+    transform: translate3d(0, -10vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+
+  15% {
+    opacity: 0.55;
+  }
+
+  85% {
+    opacity: 0.4;
+  }
+
+  100% {
+    transform: translate3d(25px, 105vh, 0) rotate(220deg);
+    opacity: 0;
+  }
+}
+
+.animate-float-slow {
+  animation: floatSlow 7s ease-in-out infinite;
+}
+
+.animate-pulse-glow {
+  animation: pulseGlow 3.5s ease-in-out infinite;
+}
+
+/* Premium rose-gold typography */
+.shimmer-text {
+  background: linear-gradient(100deg,
+      #8d555d 0%,
+      #bd8184 35%,
+      #d9aaa0 50%,
+      #bd8184 65%,
+      #8d555d 100%);
+
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmerSweep 10s linear infinite;
+}
+
+/* Smooth scrolling */
+html {
+  scroll-behavior: smooth;
+}
+
+/* Selection */
+::selection {
+  background: #e8c4bd;
+  color: #49383a;
+}
+
+/* Elegant scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #fffaf7;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #d9aaa0;
+  border-radius: 10px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b76e79;
+}
+
+/* Reduced motion accessibility */
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

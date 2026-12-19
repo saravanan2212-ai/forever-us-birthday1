@@ -1,0 +1,760 @@
+import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { X, Lock, Save, RotateCcw, Download, Plus, Trash2, Upload } from 'lucide-react';
+
+const fieldStyle = {
+  width: '100%',
+  padding: '0.6rem 0.75rem',
+  borderRadius: 10,
+  border: '1px solid rgba(255, 247, 252, 0.18)',
+  background: 'rgba(8, 6, 17, 0.65)',
+  color: '#FFF7FC',
+  fontSize: '0.88rem',
+  fontFamily: 'var(--font-sans)',
+};
+
+const labelStyle = {
+  display: 'block',
+  fontSize: '0.74rem',
+  color: 'var(--rose-gold)',
+  marginBottom: 4,
+  letterSpacing: '0.05em',
+};
+
+export default function AdminEditor({
+  open,
+  onClose,
+  content,
+  onSaveContent,
+  onResetContent,
+}) {
+  const [unlocked, setUnlocked] = useState(false);
+  const [passInput, setPassInput] = useState('');
+  const [passError, setPassError] = useState('');
+  const [tab, setTab] = useState('profile');
+  const [draft, setDraft] = useState(() => structuredClone(content));
+  const [savedMsg, setSavedMsg] = useState('');
+
+  const handleUnlock = (e) => {
+    e.preventDefault();
+    const expected = content.profile.adminPasscode || '1222';
+    if (passInput === expected) {
+      setDraft(structuredClone(content));
+      setUnlocked(true);
+      setPassError('');
+    } else {
+      setPassError('Incorrect passcode.');
+    }
+  };
+
+  const handleSave = () => {
+    onSaveContent(draft);
+    setSavedMsg('Saved locally in this browser!');
+    window.setTimeout(() => setSavedMsg(''), 2500);
+  };
+
+  const handleExport = () => {
+    const blob = new Blob([JSON.stringify(draft, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'forever-us-content.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImageFile = (file, onLoaded) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') onLoaded(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          onClick={onClose}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 'var(--z-modal)',
+            background: 'rgba(8, 6, 17, 0.86)',
+            backdropFilter: 'blur(16px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Private Content Editor"
+        >
+          <motion.div
+            initial={{ scale: 0.95, opacity: 0 }}
+            animate={{ scale: 1, opacity: 1 }}
+            exit={{ scale: 0.95, opacity: 0 }}
+            onClick={(e) => e.stopPropagation()}
+            className="glass-panel"
+            style={{
+              width: '100%',
+              maxWidth: 840,
+              maxHeight: '88dvh',
+              borderRadius: 'var(--radius-lg)',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            {/* Header */}
+            <div
+              style={{
+                padding: '1.1rem 1.4rem',
+                borderBottom: '1px solid rgba(255, 247, 252, 0.12)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <Lock size={17} color="#FF7EB6" />
+                <div>
+                  <h2 className="font-display" style={{ fontSize: '1.45rem' }}>
+                    Private Content Editor
+                  </h2>
+                  <p style={{ fontSize: '0.72rem', color: 'var(--subtle-rose)' }}>
+                    Local convenience lock only — edits save to your browser LocalStorage.
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={onClose}
+                style={{ width: 36, height: 36, padding: 0 }}
+                aria-label="Close editor"
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            {!unlocked ? (
+              <form
+                onSubmit={handleUnlock}
+                style={{
+                  padding: '2.2rem 1.5rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '1rem',
+                  textAlign: 'center',
+                }}
+              >
+                <p style={{ color: 'var(--muted-rose)', maxWidth: 420, fontSize: '0.9rem' }}>
+                  Enter your local editor passcode (default: <code>1222</code>, configurable once
+                  unlocked). Note: client-side passcodes only keep the editor tucked away from the
+                  recipient UI and are not server authentication.
+                </p>
+                <input
+                  type="password"
+                  value={passInput}
+                  onChange={(e) => setPassInput(e.target.value)}
+                  placeholder="Enter passcode"
+                  style={{ ...fieldStyle, maxWidth: 260, textAlign: 'center' }}
+                  autoFocus
+                />
+                {passError && (
+                  <p style={{ color: '#FF7EB6', fontSize: '0.82rem' }}>{passError}</p>
+                )}
+                <button type="submit" className="btn-luxury">
+                  Unlock Editor
+                </button>
+              </form>
+            ) : (
+              <>
+                {/* Tabs */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '0.4rem',
+                    padding: '0.75rem 1.4rem',
+                    borderBottom: '1px solid rgba(255, 247, 252, 0.1)',
+                  }}
+                >
+                  {[
+                    ['profile', 'Profile & Letter'],
+                    ['timeline', 'Timeline'],
+                    ['memories', 'Photo Gallery'],
+                    ['messages', 'Secret Messages'],
+                    ['quiz', 'Quiz'],
+                    ['future', 'Future & Final'],
+                  ].map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setTab(id)}
+                      style={{
+                        padding: '0.42rem 0.85rem',
+                        borderRadius: 999,
+                        border:
+                          tab === id
+                            ? '1px solid rgba(255, 126, 182, 0.8)'
+                            : '1px solid rgba(255, 247, 252, 0.14)',
+                        background:
+                          tab === id ? 'rgba(255, 126, 182, 0.24)' : 'rgba(255, 247, 252, 0.04)',
+                        color: '#FFF7FC',
+                        fontSize: '0.78rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Body */}
+                <div
+                  style={{
+                    flex: 1,
+                    overflowY: 'auto',
+                    padding: '1.25rem 1.4rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '1rem',
+                  }}
+                >
+                  {tab === 'profile' && (
+                    <>
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                          gap: '0.85rem',
+                        }}
+                      >
+                        <div>
+                          <label style={labelStyle}>Recipient Full Name</label>
+                          <input
+                            style={fieldStyle}
+                            value={draft.profile.recipientFullName}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                profile: { ...d.profile, recipientFullName: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label style={labelStyle}>Short Name</label>
+                          <input
+                            style={fieldStyle}
+                            value={draft.profile.recipientShortName}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                profile: { ...d.profile, recipientShortName: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label style={labelStyle}>Exact Start Date (optional YYYY-MM-DD)</label>
+                          <input
+                            style={fieldStyle}
+                            placeholder="YYYY-MM-DD (blank = no exact day counter)"
+                            value={draft.profile.relationshipStartDate}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                profile: { ...d.profile, relationshipStartDate: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                        <div>
+                          <label style={labelStyle}>Editor Passcode</label>
+                          <input
+                            style={fieldStyle}
+                            value={draft.profile.adminPasscode}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                profile: { ...d.profile, adminPasscode: e.target.value },
+                              }))
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label style={labelStyle}>Music File Path (e.g. /music/our-song.mp3)</label>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' }}>
+                          <input
+                            style={fieldStyle}
+                            value={draft.profile.music.src}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                profile: {
+                                  ...d.profile,
+                                  music: { ...d.profile.music, src: e.target.value },
+                                },
+                              }))
+                            }
+                          />
+                          <input
+                            style={fieldStyle}
+                            value={draft.profile.music.title}
+                            onChange={(e) =>
+                              setDraft((d) => ({
+                                ...d,
+                                profile: {
+                                  ...d.profile,
+                                  music: { ...d.profile.music, title: e.target.value },
+                                },
+                              }))
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label style={labelStyle}>Love Letter Paragraphs (one paragraph per line)</label>
+                        <textarea
+                          rows={7}
+                          style={{ ...fieldStyle, resize: 'vertical', lineHeight: 1.5 }}
+                          value={draft.profile.loveLetter.paragraphs.join('\n\n')}
+                          onChange={(e) =>
+                            setDraft((d) => ({
+                              ...d,
+                              profile: {
+                                ...d.profile,
+                                loveLetter: {
+                                  ...d.profile.loveLetter,
+                                  paragraphs: e.target.value
+                                    .split(/\n{2,}/)
+                                    .map((p) => p.trim())
+                                    .filter(Boolean),
+                                },
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <label style={labelStyle}>Birthday Message (After Blowing Candles)</label>
+                        <textarea
+                          rows={3}
+                          style={fieldStyle}
+                          value={draft.profile.celebration.afterWishMessage}
+                          onChange={(e) =>
+                            setDraft((d) => ({
+                              ...d,
+                              profile: {
+                                ...d.profile,
+                                celebration: {
+                                  ...d.profile.celebration,
+                                  afterWishMessage: e.target.value,
+                                },
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+
+                  {tab === 'timeline' &&
+                    draft.timeline.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="glass-panel-soft"
+                        style={{ padding: '1rem', borderRadius: 14, display: 'grid', gap: '0.6rem' }}
+                      >
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                          <input
+                            style={fieldStyle}
+                            value={item.title}
+                            onChange={(e) =>
+                              setDraft((d) => {
+                                const next = [...d.timeline];
+                                next[idx] = { ...next[idx], title: e.target.value };
+                                return { ...d, timeline: next };
+                              })
+                            }
+                          />
+                          <input
+                            style={fieldStyle}
+                            value={item.date}
+                            onChange={(e) =>
+                              setDraft((d) => {
+                                const next = [...d.timeline];
+                                next[idx] = { ...next[idx], date: e.target.value };
+                                return { ...d, timeline: next };
+                              })
+                            }
+                          />
+                        </div>
+                        <textarea
+                          rows={2}
+                          style={fieldStyle}
+                          value={item.description}
+                          onChange={(e) =>
+                            setDraft((d) => {
+                              const next = [...d.timeline];
+                              next[idx] = { ...next[idx], description: e.target.value };
+                              return { ...d, timeline: next };
+                            })
+                          }
+                        />
+                        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                          <input
+                            style={fieldStyle}
+                            value={item.image.startsWith('data:') ? '[Uploaded image]' : item.image}
+                            onChange={(e) =>
+                              setDraft((d) => {
+                                const next = [...d.timeline];
+                                next[idx] = { ...next[idx], image: e.target.value };
+                                return { ...d, timeline: next };
+                              })
+                            }
+                          />
+                          <label className="btn-ghost" style={{ cursor: 'pointer', flexShrink: 0 }}>
+                            <Upload size={14} />
+                            <span>Photo</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              hidden
+                              onChange={(e) =>
+                                handleImageFile(e.target.files?.[0], (dataUrl) => {
+                                  setDraft((d) => {
+                                    const next = [...d.timeline];
+                                    next[idx] = { ...next[idx], image: dataUrl };
+                                    return { ...d, timeline: next };
+                                  });
+                                })
+                              }
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    ))}
+
+                  {tab === 'memories' && (
+                    <>
+                      {draft.memories.map((mem, idx) => (
+                        <div
+                          key={mem.id}
+                          className="glass-panel-soft"
+                          style={{ padding: '1rem', borderRadius: 14, display: 'grid', gap: '0.6rem' }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+                            <input
+                              style={fieldStyle}
+                              value={mem.title}
+                              onChange={(e) =>
+                                setDraft((d) => {
+                                  const next = [...d.memories];
+                                  next[idx] = { ...next[idx], title: e.target.value };
+                                  return { ...d, memories: next };
+                                })
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="btn-ghost"
+                              onClick={() =>
+                                setDraft((d) => ({
+                                  ...d,
+                                  memories: d.memories.filter((_, i) => i !== idx),
+                                }))
+                              }
+                              aria-label="Remove photo"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                          <input
+                            style={fieldStyle}
+                            value={mem.caption}
+                            onChange={(e) =>
+                              setDraft((d) => {
+                                const next = [...d.memories];
+                                next[idx] = { ...next[idx], caption: e.target.value };
+                                return { ...d, memories: next };
+                              })
+                            }
+                          />
+                          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                            <input
+                              style={fieldStyle}
+                              value={mem.image.startsWith('data:') ? '[Uploaded image]' : mem.image}
+                              onChange={(e) =>
+                                setDraft((d) => {
+                                  const next = [...d.memories];
+                                  next[idx] = { ...next[idx], image: e.target.value };
+                                  return { ...d, memories: next };
+                                })
+                              }
+                            />
+                            <label className="btn-ghost" style={{ cursor: 'pointer', flexShrink: 0 }}>
+                              <Upload size={14} />
+                              <span>Upload</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                hidden
+                                onChange={(e) =>
+                                  handleImageFile(e.target.files?.[0], (dataUrl) => {
+                                    setDraft((d) => {
+                                      const next = [...d.memories];
+                                      next[idx] = { ...next[idx], image: dataUrl };
+                                      return { ...d, memories: next };
+                                    });
+                                  })
+                                }
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      ))}
+
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() =>
+                          setDraft((d) => ({
+                            ...d,
+                            memories: [
+                              ...d.memories,
+                              {
+                                id: `mem-${Date.now()}`,
+                                image: 'gallery-01-portrait.svg',
+                                title: 'New Memory',
+                                caption: 'Write a romantic caption here.',
+                                dateLabel: 'Editable Date',
+                                rotation: 0,
+                              },
+                            ],
+                          }))
+                        }
+                      >
+                        <Plus size={15} />
+                        Add Photo Card
+                      </button>
+                    </>
+                  )}
+
+                  {tab === 'messages' &&
+                    draft.loveMessages.map((msg, idx) => (
+                      <div
+                        key={msg.id}
+                        className="glass-panel-soft"
+                        style={{ padding: '1rem', borderRadius: 14, display: 'grid', gap: '0.55rem' }}
+                      >
+                        <input
+                          style={fieldStyle}
+                          value={msg.title}
+                          onChange={(e) =>
+                            setDraft((d) => {
+                              const next = [...d.loveMessages];
+                              next[idx] = { ...next[idx], title: e.target.value };
+                              return { ...d, loveMessages: next };
+                            })
+                          }
+                        />
+                        <textarea
+                          rows={3}
+                          style={fieldStyle}
+                          value={msg.message}
+                          onChange={(e) =>
+                            setDraft((d) => {
+                              const next = [...d.loveMessages];
+                              next[idx] = { ...next[idx], message: e.target.value };
+                              return { ...d, loveMessages: next };
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+
+                  {tab === 'quiz' &&
+                    draft.quiz.questions.map((q, qIdx) => (
+                      <div
+                        key={q.id}
+                        className="glass-panel-soft"
+                        style={{ padding: '1rem', borderRadius: 14, display: 'grid', gap: '0.6rem' }}
+                      >
+                        <label style={labelStyle}>Question {qIdx + 1}</label>
+                        <input
+                          style={fieldStyle}
+                          value={q.question}
+                          onChange={(e) =>
+                            setDraft((d) => {
+                              const next = [...d.quiz.questions];
+                              next[qIdx] = { ...next[qIdx], question: e.target.value };
+                              return { ...d, quiz: { ...d.quiz, questions: next } };
+                            })
+                          }
+                        />
+                        {q.options.map((opt, oIdx) => (
+                          <div
+                            key={oIdx}
+                            style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '0.5rem' }}
+                          >
+                            <input
+                              style={fieldStyle}
+                              value={opt.label}
+                              onChange={(e) =>
+                                setDraft((d) => {
+                                  const nextQ = [...d.quiz.questions];
+                                  const nextOpts = [...nextQ[qIdx].options];
+                                  nextOpts[oIdx] = { ...nextOpts[oIdx], label: e.target.value };
+                                  nextQ[qIdx] = { ...nextQ[qIdx], options: nextOpts };
+                                  return { ...d, quiz: { ...d.quiz, questions: nextQ } };
+                                })
+                              }
+                            />
+                            <input
+                              style={fieldStyle}
+                              value={opt.reply}
+                              onChange={(e) =>
+                                setDraft((d) => {
+                                  const nextQ = [...d.quiz.questions];
+                                  const nextOpts = [...nextQ[qIdx].options];
+                                  nextOpts[oIdx] = { ...nextOpts[oIdx], reply: e.target.value };
+                                  nextQ[qIdx] = { ...nextQ[qIdx], options: nextOpts };
+                                  return { ...d, quiz: { ...d.quiz, questions: nextQ } };
+                                })
+                              }
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+
+                  {tab === 'future' && (
+                    <>
+                      <div>
+                        <label style={labelStyle}>Promise Letter Lines (one per line)</label>
+                        <textarea
+                          rows={5}
+                          style={fieldStyle}
+                          value={draft.futureDreams.promiseLetter.lines.join('\n')}
+                          onChange={(e) =>
+                            setDraft((d) => ({
+                              ...d,
+                              futureDreams: {
+                                ...d.futureDreams,
+                                promiseLetter: {
+                                  ...d.futureDreams.promiseLetter,
+                                  lines: e.target.value.split('\n').filter(Boolean),
+                                },
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label style={labelStyle}>Final Surprise Reveal Lines (one per line)</label>
+                        <textarea
+                          rows={5}
+                          style={fieldStyle}
+                          value={draft.profile.finalSurprise.lines.join('\n')}
+                          onChange={(e) =>
+                            setDraft((d) => ({
+                              ...d,
+                              profile: {
+                                ...d.profile,
+                                finalSurprise: {
+                                  ...d.profile.finalSurprise,
+                                  lines: e.target.value.split('\n').filter(Boolean),
+                                },
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label style={labelStyle}>Final Declaration</label>
+                        <input
+                          style={fieldStyle}
+                          value={draft.profile.finalSurprise.finalDeclaration}
+                          onChange={(e) =>
+                            setDraft((d) => ({
+                              ...d,
+                              profile: {
+                                ...d.profile,
+                                finalSurprise: {
+                                  ...d.profile.finalSurprise,
+                                  finalDeclaration: e.target.value,
+                                },
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Footer Actions */}
+                <div
+                  style={{
+                    padding: '0.9rem 1.4rem',
+                    borderTop: '1px solid rgba(255, 247, 252, 0.12)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.6rem',
+                  }}
+                >
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => {
+                        const fresh = onResetContent();
+                        setDraft(structuredClone(fresh));
+                        setSavedMsg('Reset to defaults.');
+                      }}
+                    >
+                      <RotateCcw size={14} />
+                      Reset Defaults
+                    </button>
+                    <button type="button" className="btn-ghost" onClick={handleExport}>
+                      <Download size={14} />
+                      Export JSON
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    {savedMsg && (
+                      <span style={{ fontSize: '0.78rem', color: '#FF7EB6' }}>{savedMsg}</span>
+                    )}
+                    <button type="button" className="btn-luxury" onClick={handleSave}>
+                      <Save size={15} />
+                      Save Changes
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
