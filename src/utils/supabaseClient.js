@@ -29,7 +29,38 @@ function getExtensionFromMime(mimeType, fallback = 'jpg') {
   if (mimeType.includes('webp')) return 'webp';
   if (mimeType.includes('gif')) return 'gif';
   if (mimeType.includes('svg')) return 'svg';
+  if (mimeType.includes('heic')) return 'heic';
   return 'jpg';
+}
+
+/**
+ * Reliable cross-browser converter from base64 data: URL to Blob
+ * (avoids mobile WebView fetch(dataUrl) length limits).
+ */
+export function dataUrlToBlob(dataUrl) {
+  const trimmed = (dataUrl || '').trim();
+  const commaIdx = trimmed.indexOf(',');
+  if (commaIdx === -1) {
+    throw new Error('Invalid local image data format.');
+  }
+
+  const header = trimmed.slice(0, commaIdx);
+  const body = trimmed.slice(commaIdx + 1);
+  const mimeMatch = header.match(/data:([^;]+)/i);
+  const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+
+  if (/;base64/i.test(header)) {
+    const binaryStr = window.atob(body);
+    const len = binaryStr.length;
+    const bytes = new Uint8Array(len);
+    for (let i = 0; i < len; i += 1) {
+      bytes[i] = binaryStr.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mimeType });
+  }
+
+  const decoded = decodeURIComponent(body);
+  return new Blob([decoded], { type: mimeType });
 }
 
 /**
@@ -37,7 +68,9 @@ function getExtensionFromMime(mimeType, fallback = 'jpg') {
  */
 export async function uploadPhotoToSupabase(file, folder = 'photos') {
   if (!supabase) {
-    throw new Error('Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+    throw new Error(
+      'Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.'
+    );
   }
 
   const ext = file.name?.includes('.')
@@ -68,13 +101,12 @@ export async function uploadPhotoToSupabase(file, folder = 'photos') {
 }
 
 /**
- * Converts a local base64 data URL (e.g. from older localStorage uploads) into a Blob
+ * Converts a local base64 data URL (e.g. from older localStorage uploads) into a File
  * and uploads it to Supabase Storage, returning the permanent public URL.
  */
 export async function uploadDataUrlToSupabase(dataUrl, nameHint = 'migrated-photo') {
-  if (!dataUrl || !dataUrl.startsWith('data:')) return dataUrl;
-  const response = await fetch(dataUrl);
-  const blob = await response.blob();
+  if (!dataUrl || !/^data:/i.test(dataUrl.trim())) return dataUrl;
+  const blob = dataUrlToBlob(dataUrl);
   const ext = getExtensionFromMime(blob.type);
   const file = new File([blob], `${sanitizeFilename(nameHint)}.${ext}`, {
     type: blob.type || 'image/jpeg',

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
+  CheckCircle2,
   X,
   Lock,
   Save,
@@ -12,10 +13,13 @@ import {
   Cloud,
   CloudOff,
   Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 import { isSupabaseConfigured, uploadPhotoToSupabase } from '../utils/supabaseClient';
 import {
-  countLocalDataImages,
+  getLocalDataImageBreakdown,
+  isLocalDataImage,
+  loadContent,
   migrateLocalPhotosToCloud,
 } from '../utils/contentStore';
 import { resolveMemoryImage } from '../utils/assetResolver';
@@ -57,10 +61,12 @@ export default function AdminEditor({
   const [uploadingKey, setUploadingKey] = useState('');
   const [uploadError, setUploadError] = useState('');
   const [migrating, setMigrating] = useState(false);
-  const [migrateStatus, setMigrateStatus] = useState('');
+  const [migrateProgress, setMigrateProgress] = useState({ current: 0, total: 0, label: '' });
+  const [migrateResult, setMigrateResult] = useState(null); // { type: 'success' | 'warning' | 'error', message: string }
 
   const cloudReady = isSupabaseConfigured();
-  const localPhotoCount = countLocalDataImages(draft);
+  const localBreakdown = getLocalDataImageBreakdown(draft);
+  const localPhotoCount = localBreakdown.total;
 
   const showTempMsg = (msg) => {
     setSavedMsg(msg);
@@ -71,10 +77,31 @@ export default function AdminEditor({
     e.preventDefault();
     const expected = content.profile.adminPasscode || '1222';
     if (passInput === expected) {
-      setDraft(structuredClone(content));
+      // Combine latest in-memory content with any unmigrated localStorage photos without erasing anything
+      const latestLocal = loadContent();
+      const base = structuredClone(content);
+      const localMemories = (latestLocal.memories || []).filter((m) => isLocalDataImage(m.image));
+      localMemories.forEach((lm) => {
+        const idx = base.memories.findIndex((bm) => bm.id === lm.id);
+        if (idx >= 0 && !/^https?:\/\//i.test(base.memories[idx].image || '')) {
+          base.memories[idx] = lm;
+        } else if (idx === -1) {
+          base.memories.push(lm);
+        }
+      });
+      (latestLocal.timeline || []).forEach((lt) => {
+        if (!isLocalDataImage(lt.image)) return;
+        const idx = base.timeline.findIndex((bt) => bt.id === lt.id);
+        if (idx >= 0 && !/^https?:\/\//i.test(base.timeline[idx].image || '')) {
+          base.timeline[idx] = lt;
+        }
+      });
+
+      setDraft(base);
       setUnlocked(true);
       setPassError('');
       setUploadError('');
+      setMigrateResult(null);
     } else {
       setPassError('Incorrect passcode.');
     }
@@ -145,21 +172,63 @@ export default function AdminEditor({
   };
 
   const handleMigrateLocalPhotos = async () => {
-    if (!cloudReady || migrating) return;
+    if (migrating) return;
+    if (!cloudReady) {
+      setMigrateResult({
+        type: 'error',
+        message:
+          'Supabase environment variables (VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY) are missing. Add them in Vercel Settings → Environment Variables and redeploy, then click Migrate to Cloud again. Your local photos are safely preserved.',
+      });
+      return;
+    }
+
     setMigrating(true);
     setUploadError('');
-    setMigrateStatus('Starting cloud migration...');
+    setMigrateResult(null);
+    setMigrateProgress({ current: 0, total: localPhotoCount, label: 'Preparing local photos...' });
+
     try {
-      const migrated = await migrateLocalPhotosToCloud(draft, (done, total) => {
-        setMigrateStatus(`Uploading local photo ${done} of ${total}...`);
+      const result = await migrateLocalPhotosToCloud(draft, (progress) => {
+        setMigrateProgress(progress);
       });
-      setDraft(migrated);
-      onApplyMigratedContent?.(migrated);
-      setMigrateStatus('');
-      showTempMsg('All local photos migrated to cloud ❤️');
+
+      setDraft(result.content);
+      if (result.migratedCount > 0) {
+        onApplyMigratedContent?.(result.content);
+      }
+
+      if (result.failedCount === 0 && result.migratedCount > 0) {
+        setMigrateResult({
+          type: 'success',
+          message: `Migrated ${result.migratedCount} photo${
+            result.migratedCount > 1 ? 's' : ''
+          } to Supabase Cloud ❤️ Every device will now display them automatically.`,
+        });
+        showTempMsg('All local photos migrated to cloud ❤️');
+      } else if (result.migratedCount > 0 && result.failedCount > 0) {
+        setMigrateResult({
+          type: 'warning',
+          message: `Migrated ${result.migratedCount} of ${result.total} photos. ${
+            result.failedCount
+          } photo${
+            result.failedCount > 1 ? 's' : ''
+          } failed and remained safely preserved locally: ${result.errors.join(' | ')}`,
+        });
+      } else if (result.failedCount > 0) {
+        setMigrateResult({
+          type: 'error',
+          message: `Migration failed — all local photos were kept safely untouched. Error: ${result.errors.join(
+            ' | '
+          )}`,
+        });
+      }
     } catch (err) {
-      setUploadError(err?.message || 'Failed to migrate local photos.');
-      setMigrateStatus('');
+      setMigrateResult({
+        type: 'error',
+        message: `Migration failed — all local photos were kept safely untouched. ${
+          err?.message || ''
+        }`,
+      });
     } finally {
       setMigrating(false);
     }
@@ -334,7 +403,7 @@ export default function AdminEditor({
                     gap: '1rem',
                   }}
                 >
-                  {/* Cloud status / migration banner */}
+                  {/* Cloud status / migration banner (visible whenever local base64 photos exist) */}
                   {uploadError && (
                     <div
                       style={{
@@ -350,37 +419,115 @@ export default function AdminEditor({
                     </div>
                   )}
 
-                  {localPhotoCount > 0 && cloudReady && (
+                  {migrateResult && (
                     <div
+                      role="status"
                       style={{
-                        padding: '0.8rem 1rem',
+                        padding: '0.78rem 1rem',
                         borderRadius: 12,
-                        background: 'rgba(188, 167, 255, 0.14)',
-                        border: '1px solid rgba(188, 167, 255, 0.35)',
+                        background:
+                          migrateResult.type === 'success'
+                            ? 'rgba(72, 213, 151, 0.14)'
+                            : migrateResult.type === 'warning'
+                            ? 'rgba(255, 196, 92, 0.14)'
+                            : 'rgba(255, 92, 141, 0.16)',
+                        border:
+                          migrateResult.type === 'success'
+                            ? '1px solid rgba(72, 213, 151, 0.45)'
+                            : migrateResult.type === 'warning'
+                            ? '1px solid rgba(255, 196, 92, 0.45)'
+                            : '1px solid rgba(255, 126, 182, 0.45)',
+                        color: '#FFF7FC',
+                        fontSize: '0.82rem',
                         display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.7rem',
+                        alignItems: 'flex-start',
+                        gap: '0.55rem',
                       }}
                     >
-                      <div style={{ fontSize: '0.82rem', color: 'var(--soft-white)' }}>
-                        <strong>{localPhotoCount}</strong> local-only photo
-                        {localPhotoCount > 1 ? 's' : ''} found on this device.{' '}
-                        <span style={{ color: 'var(--muted-rose)' }}>
-                          {migrateStatus || 'Migrate to Supabase Cloud so every device can see them.'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="btn-luxury"
-                        onClick={handleMigrateLocalPhotos}
-                        disabled={migrating}
-                        style={{ padding: '0.45rem 0.95rem', fontSize: '0.78rem' }}
+                      {migrateResult.type === 'success' ? (
+                        <CheckCircle2 size={16} color="#5ce0a8" style={{ flexShrink: 0, marginTop: 2 }} />
+                      ) : (
+                        <AlertTriangle
+                          size={16}
+                          color={migrateResult.type === 'warning' ? '#ffd166' : '#ff7eb6'}
+                          style={{ flexShrink: 0, marginTop: 2 }}
+                        />
+                      )}
+                      <span>{migrateResult.message}</span>
+                    </div>
+                  )}
+
+                  {localPhotoCount > 0 && (
+                    <div
+                      style={{
+                        padding: '0.9rem 1rem',
+                        borderRadius: 12,
+                        background: 'rgba(188, 167, 255, 0.14)',
+                        border: '1px solid rgba(188, 167, 255, 0.38)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.65rem',
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.7rem',
+                        }}
                       >
-                        {migrating ? <Loader2 size={14} className="spin" /> : <Cloud size={14} />}
-                        <span>{migrating ? 'Migrating...' : 'Migrate to Cloud'}</span>
-                      </button>
+                        <div style={{ fontSize: '0.82rem', color: 'var(--soft-white)' }}>
+                          <strong>{localPhotoCount}</strong> local-only photo
+                          {localPhotoCount > 1 ? 's' : ''} found on this device
+                          {localBreakdown.timelineCount > 0 || localBreakdown.memoryCount > 0
+                            ? ` (Timeline: ${localBreakdown.timelineCount}, Gallery: ${localBreakdown.memoryCount})`
+                            : ''}
+                          .{' '}
+                          <span style={{ color: 'var(--muted-rose)' }}>
+                            {migrating
+                              ? `Uploading ${migrateProgress.current} of ${migrateProgress.total}: ${migrateProgress.label}`
+                              : cloudReady
+                              ? 'Migrate to Supabase Cloud so every device can see them.'
+                              : 'Configure Supabase env vars on Vercel, then click Migrate to Cloud.'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-luxury"
+                          onClick={handleMigrateLocalPhotos}
+                          disabled={migrating}
+                          style={{ padding: '0.48rem 1rem', fontSize: '0.78rem' }}
+                        >
+                          {migrating ? <Loader2 size={14} className="spin" /> : <Cloud size={14} />}
+                          <span>{migrating ? 'Migrating...' : 'Migrate to Cloud'}</span>
+                        </button>
+                      </div>
+
+                      {migrating && migrateProgress.total > 0 && (
+                        <div
+                          aria-label="Migration progress"
+                          style={{
+                            width: '100%',
+                            height: 6,
+                            borderRadius: 999,
+                            background: 'rgba(255, 247, 252, 0.14)',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: `${Math.round(
+                                (migrateProgress.current / migrateProgress.total) * 100
+                              )}%`,
+                              height: '100%',
+                              background: 'var(--grad-romantic)',
+                              transition: 'width 0.25s ease',
+                            }}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
                   {tab === 'profile' && (
@@ -570,19 +717,32 @@ export default function AdminEditor({
                           }
                         />
                         <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
-                          <img
-                            src={resolveMemoryImage(item.image)}
-                            alt={item.title}
-                            style={{
-                              width: 44,
-                              height: 44,
-                              objectFit: 'cover',
-                              borderRadius: 8,
-                              border: '1px solid rgba(255,126,182,0.3)',
-                              flexShrink: 0,
-                              background: '#080611',
-                            }}
-                          />
+                          {resolveMemoryImage(item.image) ? (
+                            <img
+                              src={resolveMemoryImage(item.image)}
+                              alt={item.title}
+                              style={{
+                                width: 44,
+                                height: 44,
+                                objectFit: 'cover',
+                                borderRadius: 8,
+                                border: '1px solid rgba(255,126,182,0.3)',
+                                flexShrink: 0,
+                                background: '#080611',
+                              }}
+                            />
+                          ) : (
+                            <div
+                              style={{
+                                width: 44,
+                                height: 44,
+                                borderRadius: 8,
+                                border: '1px solid rgba(255,126,182,0.2)',
+                                flexShrink: 0,
+                                background: '#080611',
+                              }}
+                            />
+                          )}
                           <input
                             style={fieldStyle}
                             value={item.image.startsWith('data:') ? '[Local device image — migrate or re-upload]' : item.image}
@@ -689,19 +849,32 @@ export default function AdminEditor({
                             />
                           </div>
                           <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center' }}>
-                            <img
-                              src={resolveMemoryImage(mem.image)}
-                              alt={mem.title}
-                              style={{
-                                width: 44,
-                                height: 44,
-                                objectFit: 'cover',
-                                borderRadius: 8,
-                                border: '1px solid rgba(255,126,182,0.3)',
-                                flexShrink: 0,
-                                background: '#080611',
-                              }}
-                            />
+                            {resolveMemoryImage(mem.image) ? (
+                              <img
+                                src={resolveMemoryImage(mem.image)}
+                                alt={mem.title}
+                                style={{
+                                  width: 44,
+                                  height: 44,
+                                  objectFit: 'cover',
+                                  borderRadius: 8,
+                                  border: '1px solid rgba(255,126,182,0.3)',
+                                  flexShrink: 0,
+                                  background: '#080611',
+                                }}
+                              />
+                            ) : (
+                              <div
+                                style={{
+                                  width: 44,
+                                  height: 44,
+                                  borderRadius: 8,
+                                  border: '1px solid rgba(255,126,182,0.2)',
+                                  flexShrink: 0,
+                                  background: '#080611',
+                                }}
+                              />
+                            )}
                             <input
                               style={fieldStyle}
                               value={mem.image.startsWith('data:') ? '[Local device image — migrate or re-upload]' : mem.image}

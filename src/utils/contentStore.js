@@ -13,6 +13,10 @@ import {
 
 export const STORAGE_KEY = 'forever_us_custom_content_v1';
 
+export function isLocalDataImage(src) {
+  return typeof src === 'string' && /^data:/i.test(src.trim());
+}
+
 export function getDefaultContent() {
   return {
     profile: DEFAULT_PROFILE,
@@ -106,97 +110,158 @@ export async function saveContentAndSync(content) {
   }
 }
 
-export async function loadCloudSyncedContent(localSnapshot) {
-  if (!isSupabaseConfigured()) return null;
-  const remote = await fetchCloudContent();
-  if (!remote) return null;
+function preserveLocalDataPhotos(target, localSnapshot) {
+  if (!localSnapshot) return target;
+  const result = structuredClone(target);
 
-  const mergedRemote = mergeWithDefaults(remote);
-
-  // Preserve any unmigrated local-only data: photos so a phone doesn't lose them
-  // before migration completes; once migrated, remote URLs win across all devices.
-  const localDataMemories = (localSnapshot?.memories || []).filter(
+  const localDataMemories = (localSnapshot.memories || []).filter(
     (m) =>
-      typeof m.image === 'string' &&
-      m.image.startsWith('data:') &&
-      !mergedRemote.memories.some((rm) => rm.id === m.id && rm.image?.startsWith('http'))
+      isLocalDataImage(m.image) &&
+      !result.memories.some((rm) => rm.id === m.id && /^https?:\/\//i.test(rm.image || ''))
   );
 
   if (localDataMemories.length > 0) {
-    const existingIds = new Set(mergedRemote.memories.map((m) => m.id));
+    const existingIds = new Set(result.memories.map((m) => m.id));
     localDataMemories.forEach((lm) => {
       if (existingIds.has(lm.id)) {
-        mergedRemote.memories = mergedRemote.memories.map((rm) =>
-          rm.id === lm.id ? lm : rm
-        );
+        result.memories = result.memories.map((rm) => (rm.id === lm.id ? lm : rm));
       } else {
-        mergedRemote.memories = [...mergedRemote.memories, lm];
+        result.memories = [...result.memories, lm];
       }
     });
   }
 
-  const localDataTimeline = (localSnapshot?.timeline || []).filter(
-    (t) => typeof t.image === 'string' && t.image.startsWith('data:')
+  const localDataTimeline = (localSnapshot.timeline || []).filter((t) =>
+    isLocalDataImage(t.image)
   );
   if (localDataTimeline.length > 0) {
-    mergedRemote.timeline = mergedRemote.timeline.map((rt) => {
-      if (rt.image?.startsWith('http')) return rt;
+    result.timeline = result.timeline.map((rt) => {
+      if (/^https?:\/\//i.test(rt.image || '')) return rt;
       const localMatch = localDataTimeline.find((lt) => lt.id === rt.id);
       return localMatch || rt;
     });
   }
 
+  return result;
+}
+
+export async function loadCloudSyncedContent(localSnapshot) {
+  if (!isSupabaseConfigured()) return null;
+  const remote = await fetchCloudContent();
+  if (!remote) return null;
+
+  const mergedRemote = preserveLocalDataPhotos(mergeWithDefaults(remote), localSnapshot);
   saveContent(mergedRemote);
   return mergedRemote;
 }
 
+export function getLocalDataImageBreakdown(content) {
+  if (!content) return { total: 0, timelineCount: 0, memoryCount: 0 };
+  const timelineCount = (content.timeline || []).filter((t) =>
+    isLocalDataImage(t.image)
+  ).length;
+  const memoryCount = (content.memories || []).filter((m) =>
+    isLocalDataImage(m.image)
+  ).length;
+  return {
+    total: timelineCount + memoryCount,
+    timelineCount,
+    memoryCount,
+  };
+}
+
 export function countLocalDataImages(content) {
-  if (!content) return 0;
-  const timelineCount = (content.timeline || []).filter(
-    (t) => typeof t.image === 'string' && t.image.startsWith('data:')
-  ).length;
-  const memoryCount = (content.memories || []).filter(
-    (m) => typeof m.image === 'string' && m.image.startsWith('data:')
-  ).length;
-  return timelineCount + memoryCount;
+  return getLocalDataImageBreakdown(content).total;
 }
 
 /**
- * Converts existing base64 data: URLs in timeline & memories into permanent
- * Supabase Storage public URLs and syncs the updated manifest to the cloud.
+ * Safely uploads each local base64 photo to Supabase Storage BEFORE replacing its
+ * local reference. Never deletes or clears any local photo if an upload fails.
  */
 export async function migrateLocalPhotosToCloud(content, onProgress) {
   if (!isSupabaseConfigured()) {
-    throw new Error('Configure Supabase environment variables before migrating.');
+    throw new Error(
+      'Supabase is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel and redeploy.'
+    );
   }
 
   const next = structuredClone(content);
-  const total = countLocalDataImages(next);
-  let done = 0;
+  const { total } = getLocalDataImageBreakdown(next);
+  if (total === 0) {
+    return {
+      content: next,
+      migratedCount: 0,
+      failedCount: 0,
+      total: 0,
+      errors: [],
+    };
+  }
+
+  let attempted = 0;
+  let migratedCount = 0;
+  const errors = [];
 
   for (let i = 0; i < (next.timeline || []).length; i += 1) {
     const item = next.timeline[i];
-    if (typeof item.image === 'string' && item.image.startsWith('data:')) {
-      const publicUrl = await uploadDataUrlToSupabase(item.image, item.id || `timeline-${i}`);
-      next.timeline[i] = { ...item, image: publicUrl };
-      done += 1;
-      onProgress?.(done, total);
+    if (isLocalDataImage(item.image)) {
+      attempted += 1;
+      onProgress?.({ current: attempted, total, label: item.title || `Timeline #${i + 1}` });
+      try {
+        const publicUrl = await uploadDataUrlToSupabase(
+          item.image,
+          item.id || `timeline-${i + 1}`
+        );
+        if (!publicUrl || !/^https?:\/\//i.test(publicUrl)) {
+          throw new Error('Invalid cloud URL returned after upload.');
+        }
+        next.timeline[i] = { ...item, image: publicUrl };
+        migratedCount += 1;
+      } catch (err) {
+        // Keep original local base64 photo intact on failure
+        errors.push(`${item.title || `Timeline #${i + 1}`}: ${err?.message || 'Upload failed'}`);
+      }
     }
   }
 
   for (let i = 0; i < (next.memories || []).length; i += 1) {
     const mem = next.memories[i];
-    if (typeof mem.image === 'string' && mem.image.startsWith('data:')) {
-      const publicUrl = await uploadDataUrlToSupabase(mem.image, mem.id || `memory-${i}`);
-      next.memories[i] = { ...mem, image: publicUrl };
-      done += 1;
-      onProgress?.(done, total);
+    if (isLocalDataImage(mem.image)) {
+      attempted += 1;
+      onProgress?.({ current: attempted, total, label: mem.title || `Gallery #${i + 1}` });
+      try {
+        const publicUrl = await uploadDataUrlToSupabase(
+          mem.image,
+          mem.id || `memory-${i + 1}`
+        );
+        if (!publicUrl || !/^https?:\/\//i.test(publicUrl)) {
+          throw new Error('Invalid cloud URL returned after upload.');
+        }
+        next.memories[i] = { ...mem, image: publicUrl };
+        migratedCount += 1;
+      } catch (err) {
+        // Keep original local base64 photo intact on failure
+        errors.push(`${mem.title || `Gallery #${i + 1}`}: ${err?.message || 'Upload failed'}`);
+      }
     }
   }
 
-  saveContent(next);
-  await saveCloudContent(next);
-  return next;
+  // Only persist & sync if at least one photo was actually uploaded to Supabase
+  if (migratedCount > 0) {
+    saveContent(next);
+    try {
+      await saveCloudContent(next);
+    } catch (syncErr) {
+      errors.push(`Cloud manifest sync: ${syncErr?.message || 'Failed to save site-content.json'}`);
+    }
+  }
+
+  return {
+    content: next,
+    migratedCount,
+    failedCount: errors.length,
+    total,
+    errors,
+  };
 }
 
 export function resetContent() {
