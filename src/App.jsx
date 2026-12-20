@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 
 import './styles/tokens.css';
@@ -20,7 +20,6 @@ import LoadingScreen from './components/LoadingScreen';
 import StarBackground from './components/StarBackground';
 import CustomCursor from './components/CustomCursor';
 import Navigation from './components/Navigation';
-import MusicPlayer from './components/MusicPlayer';
 import EnvelopeIntro from './components/EnvelopeIntro';
 import AdminEditor from './components/AdminEditor';
 
@@ -58,7 +57,6 @@ export default function App() {
     return Number.isInteger(idx) && idx >= 0 && idx < CHAPTERS.length ? idx : 0;
   });
 
-  const [hasInteracted, setHasInteracted] = useState(() => currentIndex > 0);
   const [soundEnabled, setSoundEnabled] = useLocalStorage('forever_us_sound_fx', true);
   const [moodTint, setMoodTint] = useState(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -67,6 +65,20 @@ export default function App() {
 
   const { reducedMotion, userReducedMotion, setUserReducedMotion } = useReducedMotionPref();
   const sounds = useSoundEffects(soundEnabled);
+  const musicAudioRef = useRef(null);
+
+  // Start the background song directly from the envelope click interaction.
+  // Calling play() here (rather than in an effect) respects browser autoplay rules.
+  const playBackgroundMusic = () => {
+    const audio = musicAudioRef.current;
+    if (!audio) return;
+
+    audio.volume = 0.8;
+    audio.loop = true;
+    audio.play().catch((error) => {
+      console.error('Background music could not start:', error);
+    });
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => setLoading(false), reducedMotion ? 220 : 950);
@@ -96,7 +108,6 @@ export default function App() {
     (idx) => {
       const clamped = Math.max(0, Math.min(CHAPTERS.length - 1, idx));
       setCurrentIndex(clamped);
-      setHasInteracted(true);
       if (clamped !== 5) setMoodTint(null);
     },
     []
@@ -188,8 +199,8 @@ export default function App() {
             profile={content.profile}
             reducedMotion={reducedMotion}
             onPlayRevealSound={() => {
-              setHasInteracted(true);
               sounds.playEnvelopeReveal();
+              playBackgroundMusic();
             }}
             onOpenComplete={() => goToChapter(1)}
           />
@@ -270,6 +281,15 @@ export default function App() {
       <StarBackground reducedMotion={reducedMotion} moodTint={moodTint} />
       <CustomCursor reducedMotion={reducedMotion} />
 
+      <audio
+        ref={musicAudioRef}
+        src={content.profile.music.src === '/music/our-song.mp3' ? '/music/dheema.mp3' : content.profile.music.src}
+        loop
+        preload="auto"
+        aria-hidden="true"
+        style={{ display: 'none' }}
+      />
+
       <Navigation
         chapters={CHAPTERS}
         currentIndex={currentIndex}
@@ -343,15 +363,6 @@ export default function App() {
           </motion.div>
         </AnimatePresence>
       </main>
-
-      {currentIndex > 0 && (
-        <MusicPlayer
-          key={content.profile.music.src}
-          musicConfig={content.profile.music}
-          hasInteracted={hasInteracted}
-          reducedMotion={reducedMotion}
-        />
-      )}
 
       <AdminEditor
         open={adminOpen}

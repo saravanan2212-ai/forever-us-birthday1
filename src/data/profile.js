@@ -98,9 +98,9 @@ export const DEFAULT_PROFILE = {
     replayLabel: 'Replay Our Story ✨',
   },
   music: {
-    src: '/music/our-song.mp3',
-    title: 'Our Song — Forever Us',
-    artist: 'For Bhavadharani',
+    src: '/music/dheema.mp3',
+    title: 'Dheema',
+    artist: 'Anirudh Ravichander',
   },
   // Client-side convenience lock for hiding the edit drawer from the recipient by default.
   // Note: Client-side passwords are for UI privacy only, not server-grade security.
